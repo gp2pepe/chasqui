@@ -11,6 +11,10 @@ description: |
 grade: stable
 confinement: strict
 
+platforms:
+  amd64:
+  arm64:
+
 apps:
   chasqui:
     command: usr/bin/chasqui
@@ -73,7 +77,7 @@ parts:
       - git
     override-build: |
       USE_PREBUILT=0
-      if [ -f src-tauri/target/release/bundle/deb/Chasqui_0.1.1_amd64.deb ]; then
+      if [ "$(dpkg --print-architecture)" = "amd64" ] && [ -f src-tauri/target/release/bundle/deb/Chasqui_0.1.1_amd64.deb ]; then
         dpkg-deb -x src-tauri/target/release/bundle/deb/Chasqui_0.1.1_amd64.deb /tmp/deb-check
         if ! ldd /tmp/deb-check/usr/bin/chasqui 2>/dev/null | grep -q "not found"; then
           dpkg-deb -x src-tauri/target/release/bundle/deb/Chasqui_0.1.1_amd64.deb "${CRAFT_PART_INSTALL}"
