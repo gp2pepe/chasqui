@@ -18,6 +18,7 @@
   </description>
   <launchable type="desktop-id">dev.chasqui.apiclient.desktop</launchable>
   <releases>
+    <release version="0.1.1" date="2026-12-03"/>
     <release version="0.1.0" date="2026-11-10"/>
   </releases>
 </component>

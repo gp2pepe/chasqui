@@ -53,6 +53,32 @@ pub struct RequestBody {
     pub payload: String,
 }
 
+fn default_auth_type() -> String {
+    "none".to_string()
+}
+
+fn default_apikey_add_to() -> String {
+    "header".to_string()
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct RequestAuth {
+    #[serde(default = "default_auth_type")]
+    pub auth_type: String, // "none" | "bearer" | "basic" | "apikey"
+    #[serde(default)]
+    pub token: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default = "default_apikey_add_to")]
+    pub add_to: String, // "header" | "query"
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ApiRequest {
     pub id: String,
@@ -65,6 +91,8 @@ pub struct ApiRequest {
     #[serde(default)]
     pub query_params: BTreeMap<String, String>,
     pub body: Option<RequestBody>,
+    #[serde(default)]
+    pub auth: Option<RequestAuth>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -147,6 +175,9 @@ pub struct LoadTestResult {
     pub avg_ms: f64,
     pub p50_ms: u128,
     pub p95_ms: u128,
+    pub p99_ms: u128,
+    #[serde(default)]
+    pub status_counts: BTreeMap<u16, usize>,
     pub samples: Vec<LoadSample>,
 }
 

@@ -121,7 +121,8 @@ export const chasquiApi = {
   async runLoadTest(
     request: ApiRequest,
     totalRequests: number,
-    concurrency: number
+    concurrency: number,
+    durationSecs?: number | null
   ): Promise<LoadTestResult> {
     if (!isTauriRuntime()) {
       return fallbackState.runLoadTest(request, totalRequests, concurrency);
@@ -130,6 +131,7 @@ export const chasquiApi = {
       request,
       totalRequests,
       concurrency,
+      durationSecs: durationSecs ?? null,
     });
   },
 
@@ -193,7 +195,7 @@ export const chasquiApi = {
   async getAppDiagnostics(): Promise<AppDiagnostics> {
     if (!isTauriRuntime()) {
       return {
-        version: "0.1.0",
+        version: "0.1.1",
         os: "browser",
         arch: "web",
         package_type: "browser",
@@ -375,6 +377,7 @@ const fallbackState = (() => {
         avg_ms: Number((sum / totalRequests).toFixed(2)),
         p50_ms: durations[Math.floor(durations.length / 2)] || 0,
         p95_ms: durations[Math.floor(durations.length * 0.95)] || 0,
+        p99_ms: durations[Math.floor(durations.length * 0.99)] || 0,
         samples,
       };
     },

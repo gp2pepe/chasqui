@@ -23,6 +23,18 @@ export interface RequestBody {
   payload: string;
 }
 
+export type AuthType = "none" | "bearer" | "basic" | "apikey";
+
+export interface RequestAuth {
+  auth_type: AuthType;
+  token: string;
+  username: string;
+  password: string;
+  key: string;
+  value: string;
+  add_to: "header" | "query";
+}
+
 export interface ApiRequest {
   id: string;
   name: string;
@@ -32,6 +44,7 @@ export interface ApiRequest {
   headers: Record<string, string>;
   query_params: Record<string, string>;
   body: RequestBody | null;
+  auth?: RequestAuth | null;
 }
 
 export interface HttpExecutionResult {
@@ -70,7 +83,21 @@ export interface LoadTestResult {
   avg_ms: number;
   p50_ms: number;
   p95_ms: number;
+  p99_ms: number;
+  status_counts?: Record<string, number>;
   samples: LoadSample[];
+}
+
+export type LoadTestMode = "count" | "duration";
+
+export interface LoadTestSessionState {
+  mode: LoadTestMode;
+  totalRequests: number;
+  durationSecs: number;
+  concurrency: number;
+  running: boolean;
+  error: string | null;
+  result: LoadTestResult | null;
 }
 
 export interface WorkspaceStatusInfo {

@@ -248,6 +248,7 @@ async fn run_load_test(
     request: ApiRequest,
     total_requests: usize,
     concurrency: usize,
+    duration_secs: Option<u64>,
 ) -> Result<LoadTestResult, String> {
     let (env_vars, secrets, vault_unlocked) = {
         let ws = state.workspace.lock().map_err(|_| "Lock error")?;
@@ -278,6 +279,7 @@ async fn run_load_test(
         vault_unlocked,
         total_requests,
         concurrency,
+        duration_secs,
     )
     .await
 }

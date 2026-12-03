@@ -54,9 +54,10 @@ Unlike proprietary cloud-locked API tools, Chasqui stores all your requests as c
 
 ### 3. ⚡ Concurrent Benchmark & Latency Tester
 - Run instantaneous load and latency benchmarks against any endpoint directly from the interface.
-- Configure $N$ total requests and concurrency levels (e.g., 50 requests with 5 concurrent workers).
-- Real-time performance metrics: Requests Per Second (RPS), average latency, min/max latency, and p50/p95 percentiles.
-- Interactive latency distribution chart with visual status breakdown (2xx vs error responses).
+- **By Count (`N`) or By Duration (`s`):** Run a fixed number of requests (`1–500`) or sustain concurrent load for up to `300` seconds.
+- Real-time performance metrics: Requests Per Second (RPS), average latency, min/max latency, and **p50 / p95 / p99** percentiles.
+- Interactive latency distribution chart **and HTTP Status Code distribution chart** (`2xx`, `3xx`, `4xx`, `5xx`, Network Errors) with counts and percentages.
+- **Session persistence & export:** Benchmark configurations and results are preserved per tab during your session and can be exported to **CSV** or **JSON**.
 
 ### 4. 🔀 Git & Remote Repository Sync (HTTPS / SSH)
 - Connect any existing Git / GitLab / GitHub / Gitea repository directly from the app.
@@ -80,13 +81,16 @@ Unlike proprietary cloud-locked API tools, Chasqui stores all your requests as c
 - Preferences automatically saved in `localStorage`.
 
 ### 8. ⌨️ Developer Ergonomics & Productivity
-- Multi-tab request workspace: Keep multiple requests open and switch tabs seamlessly.
+- Multi-tab request workspace: Keep multiple requests open, switch tabs seamlessly, and **automatically restore open tabs** per workspace on restart.
+- Native **Auth** tab supporting **Bearer Token**, **Basic Auth**, and **API Key** (header or query param) with `{{...}}` and `{{secret:...}}` interpolation.
+- **JSON Syntax Highlighting & Beautify:** Color-coded JSON Pretty response viewer (light & dark themes) and 1-click **Beautify** button in the JSON request body editor.
+- **GitHub Feedback & Update Checker:** Built-in menu with direct links to the repository, pre-filled bug/feature templates, and passive release update notifications.
 - Keyboard shortcuts:
   - `Ctrl + Enter` (or `Cmd + Enter`): Send current request.
   - `Ctrl + N` (or `Cmd + N`): Create new request tab.
   - `Ctrl + D` (or `Cmd + D`): Duplicate / clone active request.
 - Reactive auto-save to `.toml` files with debouncing (no need to manually hit save).
-- Response inspector: Detailed views for formatted JSON/XML body (Pretty / Raw), response headers table, and network timing details (resolved IP, protocol version, duration, and payload size).
+- Response inspector: Detailed views for syntax-highlighted JSON / formatted XML body (Pretty / Raw), response headers table, and network timing details (resolved IP, protocol version, duration, and payload size).
 
 ---
 
@@ -190,17 +194,17 @@ Chasqui is distributed as native standalone packages for Linux (`.deb`, `.snap`,
 
 ### Debian / Ubuntu (`.deb`)
 ```bash
-sudo dpkg -i Chasqui_0.1.0_amd64.deb
+sudo dpkg -i Chasqui_0.1.1_amd64.deb
 ```
 
 ### Snap Package
 ```bash
-sudo snap install --dangerous chasqui_0.1.0_amd64.snap
+sudo snap install --dangerous chasqui_0.1.1_amd64.snap
 ```
 
 ### Flatpak
 ```bash
-flatpak install --user chasqui_0.1.0_amd64.flatpak
+flatpak install --user chasqui_0.1.1_amd64.flatpak
 ```
 
 ### Building from Source

@@ -14,4 +14,4 @@ body:
     id: environment
     attributes:
       label: Environment (optional)
-      placeholder: "Chasqui v0.1.0 | linux x86_64"
+      placeholder: "Chasqui v0.1.1 | linux x86_64"

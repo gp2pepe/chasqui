@@ -40,8 +40,12 @@ import { chasquiApi } from "./api";
 import type {
   ApiRequest,
   AppDiagnostics,
+  AuthType,
   HttpExecutionResult,
   LatestReleaseInfo,
+  LoadTestMode,
+  LoadTestSessionState,
+  RequestAuth,
   WorkspaceStatusInfo,
 } from "./types";
 import { VaultModal } from "./components/VaultModal";
@@ -49,6 +53,7 @@ import { WorkspaceSettingsModal } from "./components/WorkspaceSettingsModal";
 import { LoadTestPanel } from "./components/LoadTestPanel";
 import { CodeModal } from "./components/CodeModal";
 import { EnvironmentModal } from "./components/EnvironmentModal";
+import { JsonHighlighter } from "./components/JsonHighlighter";
 import { I18nProvider, useI18n } from "./i18n";
 import { ThemeProvider, useTheme } from "./theme/ThemeContext";
 
@@ -154,6 +159,26 @@ function getStatusBadgeClass(status: number): string {
 
 const REPO_URL = "https://github.com/gp2pepe/chasqui";
 
+const createDefaultAuth = (): RequestAuth => ({
+  auth_type: "none",
+  token: "",
+  username: "",
+  password: "",
+  key: "X-API-Key",
+  value: "",
+  add_to: "header",
+});
+
+const DEFAULT_LOAD_TEST_STATE: LoadTestSessionState = {
+  mode: "count",
+  totalRequests: 20,
+  durationSecs: 10,
+  concurrency: 5,
+  running: false,
+  error: null,
+  result: null,
+};
+
 function isNewerVersion(latestTag: string, currentVersion: string): boolean {
   const parse = (v: string) =>
     v
@@ -241,7 +266,7 @@ function TopNavbar({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [helpOpen]);
 
-  const currentVersion = diagnostics?.version || "0.1.0";
+  const currentVersion = diagnostics?.version || "0.1.1";
   const hasUpdate =
     latestRelease !== null &&
     isNewerVersion(latestRelease.tag_name, currentVersion);
@@ -890,10 +915,6 @@ interface RequestBuilderPanelProps {
   readonly onOpenVaultModal: () => void;
   readonly onDuplicateRequest: (req: ApiRequest) => void;
   readonly onSendRequest: (e: React.FormEvent) => void;
-  readonly onApplyAuthPreset: (
-    type: "none" | "bearer" | "basic" | "apikey_header",
-    secretOrValue: string
-  ) => void;
 }
 
 function RequestBuilderPanel({
@@ -913,9 +934,13 @@ function RequestBuilderPanel({
   onOpenVaultModal,
   onDuplicateRequest,
   onSendRequest,
-  onApplyAuthPreset,
 }: RequestBuilderPanelProps) {
   const { t } = useI18n();
+  const [bodyJsonError, setBodyJsonError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBodyJsonError(null);
+  }, [activeReq.id]);
 
   const getTabLabel = (tab: RequestEditorTab) => {
     if (tab === "headers") {
@@ -927,6 +952,10 @@ function RequestBuilderPanel({
       return `${t("builder.tab_params")} (${count})`;
     }
     if (tab === "body") return t("builder.tab_body");
+    const authType = activeReq.auth?.auth_type || "none";
+    if (authType !== "none") {
+      return `${t("builder.tab_auth")} (${authType})`;
+    }
     return t("builder.tab_auth");
   };
 
@@ -1127,30 +1156,61 @@ function RequestBuilderPanel({
 
         {activeTab === "body" && (
           <div className="flex flex-col h-full space-y-3">
-            <div className="flex items-center gap-3 text-xs">
-              <span className="text-slate-500">{t("builder.content_type")}</span>
-              {(["none", "json", "text"] as const).map((ct) => (
-                <label
-                  key={ct}
-                  className="flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300"
-                >
-                  <input
-                    type="radio"
-                    checked={(activeReq.body?.content_type || "none") === ct}
-                    onChange={() =>
+            <div className="flex items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-3">
+                <span className="text-slate-500">{t("builder.content_type")}</span>
+                {(["none", "json", "text"] as const).map((ct) => (
+                  <label
+                    key={ct}
+                    className="flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-300"
+                  >
+                    <input
+                      type="radio"
+                      checked={(activeReq.body?.content_type || "none") === ct}
+                      onChange={() => {
+                        setBodyJsonError(null);
+                        onChangeActiveReq({
+                          ...activeReq,
+                          body: {
+                            content_type: ct,
+                            payload: activeReq.body?.payload || "",
+                          },
+                        });
+                      }}
+                    />
+                    <span className="uppercase">{ct}</span>
+                  </label>
+                ))}
+              </div>
+              {activeReq.body?.content_type === "json" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const raw = activeReq.body?.payload || "";
+                    if (!raw.trim()) return;
+                    try {
+                      const formatted = JSON.stringify(JSON.parse(raw), null, 2);
+                      setBodyJsonError(null);
                       onChangeActiveReq({
                         ...activeReq,
                         body: {
-                          content_type: ct,
-                          payload: activeReq.body?.payload || "",
+                          content_type: "json",
+                          payload: formatted,
                         },
-                      })
+                      });
+                    } catch {
+                      setBodyJsonError(t("builder.beautify_invalid_json"));
                     }
-                  />
-                  <span className="uppercase">{ct}</span>
-                </label>
-              ))}
+                  }}
+                  className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-300 transition"
+                >
+                  {t("builder.beautify_json")}
+                </button>
+              )}
             </div>
+            {bodyJsonError && (
+              <div className="text-[11px] text-rose-500">{bodyJsonError}</div>
+            )}
             {activeReq.body?.content_type !== "none" && (
               <textarea
                 value={activeReq.body?.payload || ""}
@@ -1170,69 +1230,252 @@ function RequestBuilderPanel({
           </div>
         )}
 
-        {activeTab === "auth" && (
-          <div className="space-y-4 text-xs">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-3">
-              <div className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
-                <Shield className="w-4 h-4 text-amber-500" />
-                <span>{t("builder.auth_wizard_title")}</span>
-              </div>
-              <p className="text-slate-600 dark:text-slate-400">
-                {t("builder.auth_wizard_desc")}
-              </p>
+        {activeTab === "auth" && (() => {
+          const authState: RequestAuth = activeReq.auth || createDefaultAuth();
+          const updateAuth = (patch: Partial<RequestAuth>) => {
+            onChangeActiveReq({
+              ...activeReq,
+              auth: { ...authState, ...patch },
+            });
+          };
+          const authTypes: readonly { id: AuthType; label: string }[] = [
+            { id: "none", label: t("builder.auth_none") },
+            { id: "bearer", label: t("builder.auth_bearer") },
+            { id: "basic", label: t("builder.auth_basic") },
+            { id: "apikey", label: t("builder.auth_apikey") },
+          ];
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                {secretKeys.length === 0 ? (
-                  <div className="sm:col-span-3">
-                    <button
-                      type="button"
-                      onClick={onOpenVaultModal}
-                      className="rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-700 dark:text-amber-300 px-3 py-2 font-medium"
-                    >
-                      {t("builder.auth_add_secret")}
-                    </button>
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    {t("builder.auth_type_label")}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {authTypes.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => updateAuth({ auth_type: item.id })}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition ${
+                          authState.auth_type === item.id
+                            ? "border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                            : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
                   </div>
-                ) : (
-                  secretKeys.map((k) => (
-                    <div
-                      key={k}
-                      className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3 space-y-2"
+                </div>
+
+                {authState.auth_type === "none" && (
+                  <p className="text-slate-500 dark:text-slate-400">
+                    {t("builder.auth_none_hint")}
+                  </p>
+                )}
+
+                {authState.auth_type === "bearer" && (
+                  <div>
+                    <label
+                      htmlFor="auth-bearer-token"
+                      className="block text-[11px] text-slate-500 mb-1"
                     >
-                      <div className="font-mono text-amber-600 dark:text-amber-300 font-semibold truncate">
-                        {`{{secret:${k}}}`}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onApplyAuthPreset("bearer", `{{secret:${k}}}`);
-                            onChangeActiveTab("headers");
-                          }}
-                          className="rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
-                        >
-                          {t("builder.use_as_bearer")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onApplyAuthPreset(
-                              "apikey_header",
-                              `{{secret:${k}}}`
-                            );
-                            onChangeActiveTab("headers");
-                          }}
-                          className="rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
-                        >
-                          {t("builder.use_as_apikey")}
-                        </button>
-                      </div>
+                      {t("builder.auth_token")}
+                    </label>
+                    <input
+                      id="auth-bearer-token"
+                      type="text"
+                      value={authState.token}
+                      onChange={(e) => updateAuth({ token: e.target.value })}
+                      placeholder="{{secret:API_TOKEN}}"
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-xs text-slate-900 dark:text-slate-100 focus:border-amber-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {authState.auth_type === "basic" && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="auth-basic-user"
+                        className="block text-[11px] text-slate-500 mb-1"
+                      >
+                        {t("builder.auth_username")}
+                      </label>
+                      <input
+                        id="auth-basic-user"
+                        type="text"
+                        value={authState.username}
+                        onChange={(e) =>
+                          updateAuth({ username: e.target.value })
+                        }
+                        placeholder="user or {{BASIC_USER}}"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-xs text-slate-900 dark:text-slate-100 focus:border-amber-500 focus:outline-none"
+                      />
                     </div>
-                  ))
+                    <div>
+                      <label
+                        htmlFor="auth-basic-pass"
+                        className="block text-[11px] text-slate-500 mb-1"
+                      >
+                        {t("builder.auth_password")}
+                      </label>
+                      <input
+                        id="auth-basic-pass"
+                        type="text"
+                        value={authState.password}
+                        onChange={(e) =>
+                          updateAuth({ password: e.target.value })
+                        }
+                        placeholder="{{secret:BASIC_PASS}}"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-xs text-slate-900 dark:text-slate-100 focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {authState.auth_type === "apikey" && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label
+                        htmlFor="auth-apikey-key"
+                        className="block text-[11px] text-slate-500 mb-1"
+                      >
+                        {t("builder.auth_key")}
+                      </label>
+                      <input
+                        id="auth-apikey-key"
+                        type="text"
+                        value={authState.key}
+                        onChange={(e) => updateAuth({ key: e.target.value })}
+                        placeholder="X-API-Key"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-xs text-slate-900 dark:text-slate-100 focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="auth-apikey-value"
+                        className="block text-[11px] text-slate-500 mb-1"
+                      >
+                        {t("builder.auth_value")}
+                      </label>
+                      <input
+                        id="auth-apikey-value"
+                        type="text"
+                        value={authState.value}
+                        onChange={(e) => updateAuth({ value: e.target.value })}
+                        placeholder="{{secret:API_KEY}}"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-xs text-slate-900 dark:text-slate-100 focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="auth-apikey-addto"
+                        className="block text-[11px] text-slate-500 mb-1"
+                      >
+                        {t("builder.auth_add_to")}
+                      </label>
+                      <select
+                        id="auth-apikey-addto"
+                        value={authState.add_to}
+                        onChange={(e) =>
+                          updateAuth({
+                            add_to: e.target.value as "header" | "query",
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-amber-500 focus:outline-none"
+                      >
+                        <option value="header">
+                          {t("builder.auth_add_to_header")}
+                        </option>
+                        <option value="query">
+                          {t("builder.auth_add_to_query")}
+                        </option>
+                      </select>
+                    </div>
+                  </div>
                 )}
               </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-3">
+                <div className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
+                  <Shield className="w-4 h-4 text-amber-500" />
+                  <span>{t("builder.auth_wizard_title")}</span>
+                </div>
+                <p className="text-slate-600 dark:text-slate-400">
+                  {t("builder.auth_wizard_desc")}
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  {secretKeys.length === 0 ? (
+                    <div className="sm:col-span-3">
+                      <button
+                        type="button"
+                        onClick={onOpenVaultModal}
+                        className="rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-700 dark:text-amber-300 px-3 py-2 font-medium"
+                      >
+                        {t("builder.auth_add_secret")}
+                      </button>
+                    </div>
+                  ) : (
+                    secretKeys.map((k) => (
+                      <div
+                        key={k}
+                        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3 space-y-2"
+                      >
+                        <div className="font-mono text-amber-600 dark:text-amber-300 font-semibold truncate">
+                          {`{{secret:${k}}}`}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateAuth({
+                                auth_type: "bearer",
+                                token: `{{secret:${k}}}`,
+                              })
+                            }
+                            className="rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            {t("builder.use_as_bearer")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateAuth({
+                                auth_type: "apikey",
+                                key: authState.key || "X-API-Key",
+                                value: `{{secret:${k}}}`,
+                                add_to: "header",
+                              })
+                            }
+                            className="rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            {t("builder.use_as_apikey")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateAuth({
+                                auth_type: "basic",
+                                password: `{{secret:${k}}}`,
+                              })
+                            }
+                            className="rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            {t("builder.use_as_basic_password")}
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </section>
   );
@@ -1249,6 +1492,14 @@ interface ResponseViewerPanelProps {
   readonly onChangeResponseTab: (tab: ResponseViewerTab) => void;
   readonly onChangeBodyFormat: (fmt: "pretty" | "raw") => void;
   readonly onCopyResponse: () => void;
+  readonly loadTestSessionState: LoadTestSessionState;
+  readonly onChangeLoadTestConfig: (patch: {
+    mode?: LoadTestMode;
+    totalRequests?: number;
+    durationSecs?: number;
+    concurrency?: number;
+  }) => void;
+  readonly onRunLoadTest: () => void;
 }
 
 function ResponseViewerPanel({
@@ -1262,6 +1513,9 @@ function ResponseViewerPanel({
   onChangeResponseTab,
   onChangeBodyFormat,
   onCopyResponse,
+  loadTestSessionState,
+  onChangeLoadTestConfig,
+  onRunLoadTest,
 }: ResponseViewerPanelProps) {
   const { t } = useI18n();
 
@@ -1406,7 +1660,12 @@ function ResponseViewerPanel({
 
       <div className="flex-1 overflow-y-auto p-4">
         {responseTab === "benchmark" && currentBuiltRequest ? (
-          <LoadTestPanel request={currentBuiltRequest} />
+          <LoadTestPanel
+            request={currentBuiltRequest}
+            sessionState={loadTestSessionState}
+            onChangeConfig={onChangeLoadTestConfig}
+            onRunLoadTest={onRunLoadTest}
+          />
         ) : (
           <>
             {execError && (
@@ -1457,11 +1716,13 @@ function ResponseViewerPanel({
             )}
 
             {response && responseTab === "body" && (
-              <pre className="rounded-lg border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900/80 p-4 font-mono text-xs text-emerald-600 dark:text-emerald-300 overflow-x-auto select-text whitespace-pre-wrap">
-                {bodyFormat === "pretty"
-                  ? response.body
-                  : response.raw_body || response.body}
-              </pre>
+              bodyFormat === "pretty" ? (
+                <JsonHighlighter text={response.body} />
+              ) : (
+                <pre className="rounded-lg border border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900/80 p-4 font-mono text-xs text-emerald-600 dark:text-emerald-300 overflow-x-auto select-text whitespace-pre-wrap">
+                  {response.raw_body || response.body}
+                </pre>
+              )
             )}
 
             {response && responseTab === "headers" && (
@@ -1592,6 +1853,9 @@ function MainAppContent() {
 
   const [responsesByReqId, setResponsesByReqId] = useState<
     Record<string, HttpExecutionResult>
+  >({});
+  const [loadTestsByReqId, setLoadTestsByReqId] = useState<
+    Record<string, LoadTestSessionState>
   >({});
   const [execError, setExecError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -1794,6 +2058,66 @@ function MainAppContent() {
   });
 
   const response = activeReq ? responsesByReqId[activeReq.id] || null : null;
+  const activeLoadTestState = activeReq
+    ? loadTestsByReqId[activeReq.id] || DEFAULT_LOAD_TEST_STATE
+    : DEFAULT_LOAD_TEST_STATE;
+
+  const updateLoadTestConfig = (
+    reqId: string,
+    patch: {
+      mode?: LoadTestMode;
+      totalRequests?: number;
+      durationSecs?: number;
+      concurrency?: number;
+    }
+  ) => {
+    setLoadTestsByReqId((prev) => ({
+      ...prev,
+      [reqId]: {
+        ...(prev[reqId] || DEFAULT_LOAD_TEST_STATE),
+        ...patch,
+      },
+    }));
+  };
+
+  const executeLoadTestForRequest = async (req: ApiRequest) => {
+    const reqId = req.id;
+    const cfg = loadTestsByReqId[reqId] || DEFAULT_LOAD_TEST_STATE;
+    setLoadTestsByReqId((prev) => ({
+      ...prev,
+      [reqId]: {
+        ...(prev[reqId] || DEFAULT_LOAD_TEST_STATE),
+        running: true,
+        error: null,
+      },
+    }));
+    try {
+      const res = await chasquiApi.runLoadTest(
+        req,
+        cfg.totalRequests,
+        cfg.concurrency,
+        cfg.mode === "duration" ? cfg.durationSecs : null
+      );
+      setLoadTestsByReqId((prev) => ({
+        ...prev,
+        [reqId]: {
+          ...(prev[reqId] || DEFAULT_LOAD_TEST_STATE),
+          running: false,
+          error: null,
+          result: res,
+        },
+      }));
+    } catch (err) {
+      setLoadTestsByReqId((prev) => ({
+        ...prev,
+        [reqId]: {
+          ...(prev[reqId] || DEFAULT_LOAD_TEST_STATE),
+          running: false,
+          error: String(err),
+        },
+      }));
+    }
+  };
 
   const handleCopyResponse = () => {
     if (!response) return;
@@ -1820,35 +2144,6 @@ function MainAppContent() {
     }
     return groups;
   }, [requests, searchQuery, t]);
-
-  const applyAuthPreset = (
-    type: "none" | "bearer" | "basic" | "apikey_header",
-    secretOrValue: string
-  ) => {
-    const cleanRows = headerRows.filter(
-      (r) =>
-        r.key.trim().toLowerCase() !== "authorization" &&
-        r.key.trim().toLowerCase() !== "x-api-key"
-    );
-    if (type === "bearer") {
-      setHeaderRows([
-        createKvRow("Authorization", `Bearer ${secretOrValue}`, true),
-        ...cleanRows,
-      ]);
-    } else if (type === "basic") {
-      setHeaderRows([
-        createKvRow("Authorization", `Basic ${secretOrValue}`, true),
-        ...cleanRows,
-      ]);
-    } else if (type === "apikey_header") {
-      setHeaderRows([
-        createKvRow("X-API-Key", secretOrValue, true),
-        ...cleanRows,
-      ]);
-    } else {
-      setHeaderRows(cleanRows.length > 0 ? cleanRows : [createKvRow()]);
-    }
-  };
 
   const handleImportCollection = async (
     importedReqs: ApiRequest[],
@@ -1953,7 +2248,6 @@ function MainAppContent() {
                   e.preventDefault();
                   await executeCurrentRequest();
                 }}
-                onApplyAuthPreset={applyAuthPreset}
               />
 
               <ResponseViewerPanel
@@ -1967,6 +2261,15 @@ function MainAppContent() {
                 onChangeResponseTab={setResponseTab}
                 onChangeBodyFormat={setBodyFormat}
                 onCopyResponse={handleCopyResponse}
+                loadTestSessionState={activeLoadTestState}
+                onChangeLoadTestConfig={(patch) =>
+                  updateLoadTestConfig(activeReq.id, patch)
+                }
+                onRunLoadTest={() => {
+                  if (currentBuiltRequest) {
+                    executeLoadTestForRequest(currentBuiltRequest);
+                  }
+                }}
               />
             </div>
           </main>

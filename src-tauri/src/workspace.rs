@@ -163,6 +163,7 @@ impl WorkspaceManager {
                     content_type: "none".to_string(),
                     payload: "".to_string(),
                 }),
+                auth: None,
             };
             let _ = self.save_request(&sample);
         }
