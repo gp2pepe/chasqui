@@ -56,6 +56,7 @@ import { EnvironmentModal } from "./components/EnvironmentModal";
 import { JsonHighlighter } from "./components/JsonHighlighter";
 import { I18nProvider, useI18n } from "./i18n";
 import { ThemeProvider, useTheme } from "./theme/ThemeContext";
+import packageJson from "../package.json";
 
 const METHOD_COLORS: Record<ApiRequest["method"], string> = {
   GET: "text-emerald-500 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
@@ -266,7 +267,7 @@ function TopNavbar({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [helpOpen]);
 
-  const currentVersion = diagnostics?.version || "0.1.1";
+  const currentVersion = diagnostics?.version || packageJson.version;
   const hasUpdate =
     latestRelease !== null &&
     isNewerVersion(latestRelease.tag_name, currentVersion);
@@ -304,7 +305,7 @@ function TopNavbar({
               CHASQUI
             </span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-300 border border-amber-500/20">
-              v0.1.0
+              v{currentVersion}
             </span>
           </div>
           <span className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:inline">

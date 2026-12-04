@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import packageJson from "../package.json";
 import type {
   ApiRequest,
   EnvironmentFile,
@@ -195,7 +196,7 @@ export const chasquiApi = {
   async getAppDiagnostics(): Promise<AppDiagnostics> {
     if (!isTauriRuntime()) {
       return {
-        version: "0.1.1",
+        version: packageJson.version,
         os: "browser",
         arch: "web",
         package_type: "browser",
