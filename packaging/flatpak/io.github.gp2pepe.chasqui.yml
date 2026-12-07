@@ -36,7 +36,6 @@ modules:
     sources:
       - type: git
         url: https://github.com/gp2pepe/chasqui.git
-        tag: v0.1.1
-        commit: 1969436
+        commit: eb431881e209120ec660cd7e61b7952d5a4e21e6
       - cargo-sources.json
       - node-sources.json
