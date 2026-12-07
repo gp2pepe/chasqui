@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.gp2pepe.chasqui</id>
+  <name>Chasqui</name>
+  <summary>100% Local &amp; Git-Friendly API Client</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.gp2pepe">
+    <name>Gabriel</name>
+  </developer>
+  <url type="homepage">https://github.com/gp2pepe/chasqui</url>
+  <url type="bugtracker">https://github.com/gp2pepe/chasqui/issues</url>
+  <url type="vcs-browser">https://github.com/gp2pepe/chasqui</url>
+  <description>
+    <p>
+      Chasqui is an ultra-lightweight, 100% local, and Git-native desktop API client
+      built with Tauri v2 (Rust) and React.
+    </p>
+    <p>
+      It stores requests as clean, version-controlled TOML files, secures credentials
+      in a local AES-256-GCM encrypted vault with Argon2id, and provides built-in concurrent
+      load testing, cURL/Postman/OpenAPI import/export, and Git repository synchronization.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.gp2pepe.chasqui.desktop</launchable>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Chasqui main workspace with TOML collections and JSON response viewer</caption>
+      <image>https://raw.githubusercontent.com/gp2pepe/chasqui/main/screenshots/2026-11-17%2021-41-47.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Workspace Directory and Git synchronization settings</caption>
+      <image>https://raw.githubusercontent.com/gp2pepe/chasqui/main/screenshots/2026-11-17%2021-42-16.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.1" date="2026-12-03">
+      <description>
+        <p>Added multiple Auth schemes (Bearer, Basic, API Key), JSON syntax highlighting and Beautify, duration-based load tests, HTTP status code distribution chart, p99 metrics, and CSV/JSON export.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-11-10"/>
+  </releases>
+</component>

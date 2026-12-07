@@ -87,7 +87,7 @@ parts:
       elif [ -f src-tauri/target/release/chasqui ]; then
         if ! ldd src-tauri/target/release/chasqui 2>/dev/null | grep -q "not found"; then
           install -D -m 755 src-tauri/target/release/chasqui "${CRAFT_PART_INSTALL}/usr/bin/chasqui"
-          install -D -m 644 packaging/flatpak/dev.chasqui.apiclient.desktop "${CRAFT_PART_INSTALL}/usr/share/applications/Chasqui.desktop"
+          install -D -m 644 packaging/flatpak/io.github.gp2pepe.chasqui.desktop "${CRAFT_PART_INSTALL}/usr/share/applications/Chasqui.desktop"
           install -D -m 644 src-tauri/icons/icon.png "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/512x512/apps/chasqui.png"
           USE_PREBUILT=1
         fi
@@ -104,6 +104,6 @@ parts:
         npm ci
         npm run tauri -- build --no-bundle
         install -D -m 755 src-tauri/target/release/chasqui "${CRAFT_PART_INSTALL}/usr/bin/chasqui"
-        install -D -m 644 packaging/flatpak/dev.chasqui.apiclient.desktop "${CRAFT_PART_INSTALL}/usr/share/applications/Chasqui.desktop"
+        install -D -m 644 packaging/flatpak/io.github.gp2pepe.chasqui.desktop "${CRAFT_PART_INSTALL}/usr/share/applications/Chasqui.desktop"
         install -D -m 644 src-tauri/icons/icon.png "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/512x512/apps/chasqui.png"
       fi
