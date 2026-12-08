@@ -35,6 +35,11 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.2" date="2026-12-08">
+      <description>
+        <p>Improved Windows Git integration (auto-detects Git for Windows and runs commands without console window popups) and global version display.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-03">
       <description>
         <p>Added multiple Auth schemes (Bearer, Basic, API Key), JSON syntax highlighting and Beautify, duration-based load tests, HTTP status code distribution chart, p99 metrics, and CSV/JSON export.</p>

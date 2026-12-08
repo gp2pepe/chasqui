@@ -194,17 +194,17 @@ Chasqui is distributed as native standalone packages for Linux (`.deb`, `.snap`,
 
 ### Debian / Ubuntu (`.deb`)
 ```bash
-sudo dpkg -i Chasqui_0.1.1_amd64.deb
+sudo dpkg -i Chasqui_0.1.2_amd64.deb
 ```
 
 ### Snap Package
 ```bash
-sudo snap install --dangerous chasqui_0.1.1_amd64.snap
+sudo snap install --dangerous chasqui_0.1.2_amd64.snap
 ```
 
 ### Flatpak
 ```bash
-flatpak install --user chasqui_0.1.1_amd64.flatpak
+flatpak install --user chasqui_0.1.2_amd64.flatpak
 ```
 
 ### Building from Source

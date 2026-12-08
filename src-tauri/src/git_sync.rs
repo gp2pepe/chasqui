@@ -10,6 +10,33 @@ fn git_binary() -> std::path::PathBuf {
             return snap_git;
         }
     }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(path_env) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_env) {
+                let candidate = dir.join("git.exe");
+                if candidate.exists() {
+                    return candidate;
+                }
+            }
+        }
+        let mut candidates = vec![
+            std::path::PathBuf::from(r"C:\Program Files\Git\cmd\git.exe"),
+            std::path::PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"),
+        ];
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(
+                std::path::PathBuf::from(local_app_data).join(r"Programs\Git\cmd\git.exe"),
+            );
+        }
+        for c in candidates {
+            if c.exists() {
+                return c;
+            }
+        }
+    }
+
     std::path::PathBuf::from("git")
 }
 
@@ -21,6 +48,13 @@ fn run_git(workspace_dir: &Path, args: &[&str]) -> Result<String, String> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never");
 
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
     // En Snap (confinement: strict), AppArmor bloquea /etc/gitconfig y ~/.gitconfig
     if std::env::var_os("SNAP").is_some() {
         cmd.env("GIT_CONFIG_NOSYSTEM", "1")
@@ -30,9 +64,13 @@ fn run_git(workspace_dir: &Path, args: &[&str]) -> Result<String, String> {
             .env("GIT_CONFIG_VALUE_0", "*");
     }
 
-    let output = cmd
-        .output()
-        .map_err(|e| format!("No se pudo ejecutar git: {e}"))?;
+    let output = cmd.output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "No se encontró 'git' en el sistema. Instala Git (https://git-scm.com/downloads) y reinicia Chasqui para usar la sincronización.".to_string()
+        } else {
+            format!("No se pudo ejecutar git: {e}")
+        }
+    })?;
 
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())

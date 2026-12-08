@@ -1,7 +1,7 @@
 {
   "name": "chasqui",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Ultra-lightweight, 100% local, and Git-friendly desktop API client developed with Antigravity",
   "type": "module",
   "scripts": {

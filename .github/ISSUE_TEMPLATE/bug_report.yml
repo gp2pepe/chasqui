@@ -29,4 +29,4 @@ body:
     attributes:
       label: Environment
       description: Auto-filled when opened from Chasqui (App version, OS, architecture, package format).
-      placeholder: "Chasqui v0.1.1 | linux x86_64 (snap)"
+      placeholder: "Chasqui v0.1.2 | linux x86_64 (snap)"
