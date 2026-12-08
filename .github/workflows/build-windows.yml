@@ -1,0 +1,60 @@
+name: Build Windows Executables
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri Windows installers (NSIS .exe & MSI)
+        uses: tauri-apps/tauri-action@v0
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Chasqui ${{ github.ref_name }}'
+          releaseBody: 'Windows installers attached automatically.'
+          releaseDraft: false
+          prerelease: false
+          args: --bundles msi,nsis
+
+      - name: Build Tauri Windows installers (Manual Run)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        run: npm run tauri -- build --bundles msi,nsis
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chasqui-windows-x64
+          path: |
+            src-tauri/target/release/chasqui.exe
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
