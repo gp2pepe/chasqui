@@ -61,7 +61,7 @@ jobs:
           Copy-Item "src-tauri\target\release\chasqui.exe" "$stage\chasqui.exe"
 
           $manifest = Get-Content "packaging\msix\AppxManifest.xml" -Raw
-          $manifest = $manifest -replace '(?<=\s)Version="[^"]+"', "Version=`"$msixVer`""
+          $manifest = $manifest -creplace '(?<=\s)Version="[^"]+"', "Version=`"$msixVer`""
           [System.IO.File]::WriteAllText("$PWD\$stage\AppxManifest.xml", $manifest, [System.Text.UTF8Encoding]::new($false))
 
           Add-Type -AssemblyName System.Drawing
