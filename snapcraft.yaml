@@ -1,12 +1,18 @@
 name: chasqui
+title: Chasqui
 base: core24
 version: '0.1.2'
+license: MIT
 summary: Chasqui — 100% Local & Git-Friendly API Client
 description: |
   Ultra-lightweight, 100% local, and Git-native desktop API client built with
   Tauri v2 (Rust), React, and Antigravity. Stores request collections in version-controlled
   TOML files, secures API keys in an AES-256-GCM encrypted local vault with Argon2id,
   and features concurrent load/latency testing, cURL import/export, and Git sync.
+website: https://github.com/gp2pepe/chasqui
+source-code: https://github.com/gp2pepe/chasqui
+issues: https://github.com/gp2pepe/chasqui/issues
+contact: https://github.com/gp2pepe/chasqui/issues
 
 grade: stable
 confinement: strict
@@ -66,7 +72,6 @@ parts:
       - libx11-xcb1
       - libxau6
       - libxdmcp6
-      - libxres1
       - libgl1
       - libegl1
       - libglx0
