@@ -35,6 +35,11 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.1.3" date="2026-12-17">
+      <description>
+        <p>Security hardening release: workspace symlink protection, AES-256-GCM AAD vault binding with automatic v1 migration, Git sync validation and credential redaction, CSP enforcement, and safer collection import/cURL export.</p>
+      </description>
+    </release>
     <release version="0.1.2" date="2026-12-08">
       <description>
         <p>Improved Windows Git integration (auto-detects Git for Windows and runs commands without console window popups) and global version display.</p>

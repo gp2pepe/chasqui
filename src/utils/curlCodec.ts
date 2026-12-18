@@ -40,8 +40,11 @@ function hasActiveBody(req: ApiRequest): boolean {
 
 export function generateCurlCommand(req: ApiRequest): string {
   const fullUrl = buildUrlWithQueryParams(req);
+  const safeMethod = /^[A-Za-z-]+$/.test(req.method.trim())
+    ? req.method.trim().toUpperCase()
+    : "GET";
   const lines: string[] = [
-    `curl -X ${req.method} '${escapeSingleQuotes(fullUrl)}'`,
+    `curl -X '${escapeSingleQuotes(safeMethod)}' '${escapeSingleQuotes(fullUrl)}'`,
   ];
 
   const headers = resolveRequestHeaders(req);

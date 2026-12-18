@@ -407,16 +407,43 @@ fn git_pull_workspace(
         force_overwrite.unwrap_or(false),
     )?;
 
-    // Asegurar que la estructura de carpetas exista tras el pull y preservar la URL remota si el chasqui.toml remoto no la tenía escrita
-    let _ = ws.ensure_structure();
+    // Preservar ajustes locales sensibles de Git/Vault frente a modificaciones remotas de chasqui.toml
+    let mut preserved_notes: Vec<&str> = Vec::new();
     if let Ok(mut pulled_cfg) = ws.load_config() {
-        if pulled_cfg.git.remote_url.is_none() && cfg.git.remote_url.is_some() {
-            pulled_cfg.git.remote_url = cfg.git.remote_url;
+        let mut changed = false;
+        if cfg.git.remote_url.is_some() && pulled_cfg.git.remote_url != cfg.git.remote_url {
+            if pulled_cfg.git.remote_url.is_some() {
+                preserved_notes.push("remote_url");
+            }
+            pulled_cfg.git.remote_url = cfg.git.remote_url.clone();
+            changed = true;
+        }
+        if pulled_cfg.git.auth_token_secret_key != cfg.git.auth_token_secret_key {
+            if pulled_cfg.git.auth_token_secret_key.is_some() {
+                preserved_notes.push("auth_token_secret_key");
+            }
+            pulled_cfg.git.auth_token_secret_key = cfg.git.auth_token_secret_key.clone();
+            changed = true;
+        }
+        if pulled_cfg.git.commit_encrypted_secrets != cfg.git.commit_encrypted_secrets {
+            preserved_notes.push("commit_encrypted_secrets");
+            pulled_cfg.git.commit_encrypted_secrets = cfg.git.commit_encrypted_secrets;
+            changed = true;
+        }
+        if changed {
             let _ = ws.save_config(&pulled_cfg);
         }
     }
+    let _ = ws.ensure_structure();
 
-    Ok(msg)
+    if preserved_notes.is_empty() {
+        Ok(msg)
+    } else {
+        Ok(format!(
+            "{msg} (Por seguridad se mantuvieron tus valores locales de: {}. Revísalos en Configuración si deseas cambiarlos.)",
+            preserved_notes.join(", ")
+        ))
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -484,17 +511,22 @@ async fn check_latest_release() -> Result<LatestReleaseInfo, String> {
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+    if trimmed.chars().any(|c| c.is_control() || c == '"') {
+        return Err("Invalid characters in URL".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Invalid URL".to_string())?;
+    if parsed.scheme() != "https" && parsed.scheme() != "http" {
         return Err("Only http/https URLs are allowed".to_string());
     }
+    let safe_url = parsed.as_str();
 
     #[cfg(target_os = "linux")]
-    let res = std::process::Command::new("xdg-open").arg(trimmed).spawn();
+    let res = std::process::Command::new("xdg-open").arg(safe_url).spawn();
     #[cfg(target_os = "macos")]
-    let res = std::process::Command::new("open").arg(trimmed).spawn();
+    let res = std::process::Command::new("open").arg(safe_url).spawn();
     #[cfg(target_os = "windows")]
-    let res = std::process::Command::new("cmd")
-        .args(["/C", "start", "", trimmed])
+    let res = std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", safe_url])
         .spawn();
 
     res.map(|_| ()).map_err(|e| e.to_string())

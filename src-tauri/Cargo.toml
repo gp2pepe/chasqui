@@ -1,6 +1,6 @@
 [package]
 name = "chasqui"
-version = "0.1.2"
+version = "0.1.3"
 description = "Chasqui — Local & Git-Friendly API Client with Encrypted Secret Vault"
 authors = ["Chasqui Contributors"]
 edition = "2021"

@@ -117,12 +117,58 @@ impl WorkspaceManager {
         self.current_dir.join("secrets")
     }
 
+    pub fn safe_workspace_path(base: &Path, rel: &Path) -> Result<PathBuf, String> {
+        let mut cur = base.to_path_buf();
+        for comp in rel.components() {
+            match comp {
+                std::path::Component::Normal(part) => {
+                    cur.push(part);
+                    match fs::symlink_metadata(&cur) {
+                        Ok(meta) => {
+                            if meta.file_type().is_symlink() {
+                                return Err(format!(
+                                    "Por seguridad, no se permiten enlaces simbólicos dentro del workspace: {:?}",
+                                    cur
+                                ));
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => {
+                            return Err(format!("Error verificando ruta {:?}: {e}", cur));
+                        }
+                    }
+                }
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_) => {
+                    return Err("Ruta relativa inválida fuera del workspace".to_string());
+                }
+            }
+        }
+        if cur.exists() {
+            if let (Ok(canon_base), Ok(canon_cur)) = (base.canonicalize(), cur.canonicalize()) {
+                if !canon_cur.starts_with(&canon_base) {
+                    return Err(format!(
+                        "Por seguridad, la ruta {:?} apunta fuera del workspace",
+                        cur
+                    ));
+                }
+            }
+        }
+        Ok(cur)
+    }
+
     pub fn ensure_structure(&self) -> Result<(), String> {
-        fs::create_dir_all(self.requests_dir())
+        let req_dir = Self::safe_workspace_path(&self.current_dir, Path::new("requests"))?;
+        let env_dir = Self::safe_workspace_path(&self.current_dir, Path::new("environments"))?;
+        let sec_dir = Self::safe_workspace_path(&self.current_dir, Path::new("secrets"))?;
+
+        fs::create_dir_all(&req_dir)
             .map_err(|e| format!("Error creando requests/: {e}"))?;
-        fs::create_dir_all(self.environments_dir())
+        fs::create_dir_all(&env_dir)
             .map_err(|e| format!("Error creando environments/: {e}"))?;
-        fs::create_dir_all(self.secrets_dir())
+        fs::create_dir_all(&sec_dir)
             .map_err(|e| format!("Error creando secrets/: {e}"))?;
 
         if !self.config_path().exists() {
@@ -172,7 +218,7 @@ impl WorkspaceManager {
     }
 
     pub fn load_config(&self) -> Result<WorkspaceConfig, String> {
-        let path = self.config_path();
+        let path = Self::safe_workspace_path(&self.current_dir, Path::new("chasqui.toml"))?;
         if !path.exists() {
             return Ok(WorkspaceConfig::default());
         }
@@ -182,10 +228,11 @@ impl WorkspaceManager {
     }
 
     pub fn save_config(&self, config: &WorkspaceConfig) -> Result<(), String> {
+        let path = Self::safe_workspace_path(&self.current_dir, Path::new("chasqui.toml"))?;
         let raw = toml::to_string_pretty(config)
             .map_err(|e| format!("Error serializando chasqui.toml: {e}"))?;
         let header = "# Configuración del Workspace de Chasqui\n# Este archivo se puede versionar en Git / GitLab.\n\n";
-        fs::write(self.config_path(), format!("{header}{raw}"))
+        fs::write(path, format!("{header}{raw}"))
             .map_err(|e| format!("Error guardando chasqui.toml: {e}"))?;
         self.sync_gitignore(config)?;
         let _ = crate::git_sync::apply_git_config_to_repo(&self.current_dir, &config.git);
@@ -195,7 +242,7 @@ impl WorkspaceManager {
     /// Actualiza `.gitignore` automáticamente para excluir o incluir `secrets/`
     /// según `config.git.commit_encrypted_secrets`.
     pub fn sync_gitignore(&self, config: &WorkspaceConfig) -> Result<(), String> {
-        let gitignore_path = self.current_dir.join(".gitignore");
+        let gitignore_path = Self::safe_workspace_path(&self.current_dir, Path::new(".gitignore"))?;
         let content = if config.git.commit_encrypted_secrets {
             "# Generado automáticamente por Chasqui\n\
              # [MODO: Secretos encriptados INCLUIDOS en Git]\n\
@@ -216,7 +263,8 @@ impl WorkspaceManager {
 
     pub fn list_requests(&self) -> Result<Vec<ApiRequest>, String> {
         let mut results = Vec::new();
-        Self::collect_requests_recursive(&self.requests_dir(), &mut results)?;
+        let req_dir = Self::safe_workspace_path(&self.current_dir, Path::new("requests"))?;
+        Self::collect_requests_recursive(&req_dir, &mut results)?;
         results.sort_by_key(|a| a.name.to_lowercase());
         Ok(results)
     }
@@ -225,9 +273,21 @@ impl WorkspaceManager {
         if !dir.exists() {
             return Ok(());
         }
+        if fs::symlink_metadata(dir)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(true)
+        {
+            return Ok(());
+        }
         let entries = fs::read_dir(dir).map_err(|e| format!("Error leyendo {:?}: {e}", dir))?;
         for entry in entries.flatten() {
             let path = entry.path();
+            if fs::symlink_metadata(&path)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(true)
+            {
+                continue;
+            }
             if path.is_dir() {
                 Self::collect_requests_recursive(&path, out)?;
             } else if path.extension().and_then(|s| s.to_str()) == Some("toml") {
@@ -250,27 +310,29 @@ impl WorkspaceManager {
         if safe_id.is_empty() {
             return Err("ID de request inválido".to_string());
         }
-        let target_dir = if let Some(ref folder) = req.folder {
+        let rel_dir = if let Some(ref folder) = req.folder {
             let safe_folder: String = folder
                 .chars()
                 .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == ' ')
                 .collect();
             if safe_folder.trim().is_empty() {
-                self.requests_dir()
+                PathBuf::from("requests")
             } else {
-                self.requests_dir().join(safe_folder.trim())
+                Path::new("requests").join(safe_folder.trim())
             }
         } else {
-            self.requests_dir()
+            PathBuf::from("requests")
         };
 
+        let target_dir = Self::safe_workspace_path(&self.current_dir, &rel_dir)?;
         fs::create_dir_all(&target_dir)
             .map_err(|e| format!("No se pudo crear carpeta de request: {e}"))?;
 
         // Si el request existía en otra subcarpeta con el mismo ID, limpiar el archivo anterior
         self.remove_request_file_by_id(&safe_id)?;
 
-        let file_path = target_dir.join(format!("{safe_id}.toml"));
+        let rel_file = rel_dir.join(format!("{safe_id}.toml"));
+        let file_path = Self::safe_workspace_path(&self.current_dir, &rel_file)?;
         let raw = toml::to_string_pretty(req)
             .map_err(|e| format!("Error serializando request a TOML: {e}"))?;
         let header = "# Archivo de Request de Chasqui\n# Usa {{variable}} para entornos y {{secret:NOMBRE}} para API keys del Vault.\n\n";
@@ -283,16 +345,29 @@ impl WorkspaceManager {
     }
 
     fn remove_request_file_by_id(&self, id: &str) -> Result<(), String> {
-        Self::remove_recursive(&self.requests_dir(), id)
+        let req_dir = Self::safe_workspace_path(&self.current_dir, Path::new("requests"))?;
+        Self::remove_recursive(&req_dir, id)
     }
 
     fn remove_recursive(dir: &Path, id: &str) -> Result<(), String> {
         if !dir.exists() {
             return Ok(());
         }
+        if fs::symlink_metadata(dir)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(true)
+        {
+            return Ok(());
+        }
         let expected_name = format!("{id}.toml");
         for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
             let path = entry.path();
+            if fs::symlink_metadata(&path)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(true)
+            {
+                continue;
+            }
             if path.is_dir() {
                 Self::remove_recursive(&path, id)?;
             } else if path.file_name().and_then(|n| n.to_str()) == Some(&expected_name) {
@@ -304,12 +379,18 @@ impl WorkspaceManager {
 
     pub fn list_environments(&self) -> Result<Vec<EnvironmentFile>, String> {
         let mut envs = Vec::new();
-        let dir = self.environments_dir();
+        let dir = Self::safe_workspace_path(&self.current_dir, Path::new("environments"))?;
         if !dir.exists() {
             return Ok(envs);
         }
         for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
             let path = entry.path();
+            if fs::symlink_metadata(&path)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(true)
+            {
+                continue;
+            }
             if path.extension().and_then(|s| s.to_str()) == Some("toml") {
                 if let Ok(raw) = fs::read_to_string(&path) {
                     if let Ok(env_file) = toml::from_str::<EnvironmentFile>(&raw) {
@@ -331,7 +412,10 @@ impl WorkspaceManager {
         if safe_name.is_empty() {
             return Err("Nombre de entorno inválido".to_string());
         }
-        let path = self.environments_dir().join(format!("{safe_name}.toml"));
+        let path = Self::safe_workspace_path(
+            &self.current_dir,
+            &Path::new("environments").join(format!("{safe_name}.toml")),
+        )?;
         let raw = toml::to_string_pretty(env_file).map_err(|e| e.to_string())?;
         fs::write(path, raw).map_err(|e| e.to_string())
     }
@@ -341,7 +425,10 @@ impl WorkspaceManager {
             .chars()
             .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
             .collect();
-        let path = self.environments_dir().join(format!("{safe_name}.toml"));
+        let path = Self::safe_workspace_path(
+            &self.current_dir,
+            &Path::new("environments").join(format!("{safe_name}.toml")),
+        )?;
         if path.exists() {
             let _ = fs::remove_file(path);
         }
@@ -388,5 +475,33 @@ mod tests {
         assert!(!gitignore_updated.lines().any(|l| l.trim() == "secrets/"));
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_safe_workspace_path_rejects_symlinks() {
+        let base = std::env::temp_dir().join(format!("chasqui_sym_test_{}", rand::random::<u32>()));
+        let outside = std::env::temp_dir().join(format!("chasqui_outside_{}", rand::random::<u32>()));
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(base.join("requests")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.toml"), "test").unwrap();
+
+        std::os::unix::fs::symlink(&outside, base.join("requests").join("linked")).unwrap();
+        let res = WorkspaceManager::safe_workspace_path(
+            &base,
+            &Path::new("requests").join("linked").join("secret.toml"),
+        );
+        assert!(res.is_err());
+
+        let ok_res = WorkspaceManager::safe_workspace_path(
+            &base,
+            &Path::new("requests").join("normal.toml"),
+        );
+        assert!(ok_res.is_ok());
+
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

@@ -1,4 +1,6 @@
 use crate::models::{GitConfig, GitStatusInfo};
+use crate::workspace::WorkspaceManager;
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -41,6 +43,15 @@ fn git_binary() -> std::path::PathBuf {
 }
 
 fn run_git(workspace_dir: &Path, args: &[&str]) -> Result<String, String> {
+    run_git_with_auth(workspace_dir, args, None, None)
+}
+
+fn run_git_with_auth(
+    workspace_dir: &Path,
+    args: &[&str],
+    auth_header: Option<&str>,
+    secret_to_redact: Option<&str>,
+) -> Result<String, String> {
     let mut cmd = Command::new(git_binary());
     cmd.args(args)
         .current_dir(workspace_dir)
@@ -55,13 +66,22 @@ fn run_git(workspace_dir: &Path, args: &[&str]) -> Result<String, String> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
+    let mut cfg_entries: Vec<(&str, &str)> = Vec::new();
     // En Snap (confinement: strict), AppArmor bloquea /etc/gitconfig y ~/.gitconfig
     if std::env::var_os("SNAP").is_some() {
         cmd.env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", "safe.directory")
-            .env("GIT_CONFIG_VALUE_0", "*");
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        cfg_entries.push(("safe.directory", "*"));
+    }
+    if let Some(hdr) = auth_header {
+        cfg_entries.push(("http.extraHeader", hdr));
+    }
+    if !cfg_entries.is_empty() {
+        cmd.env("GIT_CONFIG_COUNT", cfg_entries.len().to_string());
+        for (idx, (k, v)) in cfg_entries.iter().enumerate() {
+            cmd.env(format!("GIT_CONFIG_KEY_{idx}"), k);
+            cmd.env(format!("GIT_CONFIG_VALUE_{idx}"), v);
+        }
     }
 
     let output = cmd.output().map_err(|e| {
@@ -72,11 +92,22 @@ fn run_git(workspace_dir: &Path, args: &[&str]) -> Result<String, String> {
         }
     })?;
 
+    let redact = |text: String| -> String {
+        let mut out = text;
+        if let Some(sec) = secret_to_redact.map(str::trim).filter(|s| !s.is_empty()) {
+            out = out.replace(sec, "***");
+        }
+        if let Some(hdr) = auth_header {
+            out = out.replace(hdr, "Authorization: Basic ***");
+        }
+        out
+    };
+
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stderr = redact(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        let stdout = redact(String::from_utf8_lossy(&output.stdout).trim().to_string());
         Err(if !stderr.is_empty() {
             stderr
         } else if !stdout.is_empty() {
@@ -87,32 +118,80 @@ fn run_git(workspace_dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Construye la URL autenticada en memoria si el usuario configuró un Personal Access Token
-/// para repositorios HTTPS (GitLab / GitHub / Gitea), sin guardar el token en .git/config.
-fn build_authenticated_remote_url(
+fn validate_git_field(label: &str, value: &str) -> Result<(), String> {
+    let clean = value.trim();
+    if clean.starts_with('-') {
+        return Err(format!(
+            "Por seguridad, el campo Git '{label}' no puede comenzar con '-'"
+        ));
+    }
+    if clean.chars().any(|c| c == '\0' || c == '\r' || c == '\n') {
+        return Err(format!(
+            "El campo Git '{label}' contiene caracteres de control inválidos"
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_remote_url(remote_url: &str) -> Result<(), String> {
+    let clean = remote_url.trim();
+    if clean.is_empty() {
+        return Ok(());
+    }
+    validate_git_field("remote_url", clean)?;
+    let allowed = clean.starts_with("https://")
+        || clean.starts_with("http://")
+        || clean.starts_with("ssh://")
+        || clean.starts_with("git@");
+    if !allowed {
+        return Err(
+            "URL remota inválida: solo se permiten esquemas https://, http://, ssh:// o git@"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+pub fn validate_git_config(git_cfg: &GitConfig) -> Result<(), String> {
+    if let Some(ref url) = git_cfg.remote_url {
+        validate_remote_url(url)?;
+    }
+    if let Some(ref branch) = git_cfg.branch {
+        if !branch.trim().is_empty() {
+            validate_git_field("branch", branch)?;
+        }
+    }
+    if let Some(ref name) = git_cfg.user_name {
+        if !name.trim().is_empty() {
+            validate_git_field("user_name", name)?;
+        }
+    }
+    if let Some(ref email) = git_cfg.user_email {
+        if !email.trim().is_empty() {
+            validate_git_field("user_email", email)?;
+        }
+    }
+    Ok(())
+}
+
+/// Construye el header `Authorization: Basic ...` para `http.extraHeader` en memoria
+/// sin exponer el token en argumentos de línea de comandos ni en `.git/config`.
+fn build_git_auth_header(
     remote_url: &str,
     username: Option<&str>,
     token: Option<&str>,
-) -> String {
+) -> Option<String> {
     let clean = remote_url.trim();
-    let tok = match token {
-        Some(t) if !t.trim().is_empty() => t.trim(),
-        _ => return clean.to_string(),
-    };
-
-    if let Some(rest) = clean.strip_prefix("https://") {
-        let host_and_path = if let Some(at_idx) = rest.find('@') {
-            &rest[at_idx + 1..]
-        } else {
-            rest
-        };
+    let tok = token.map(str::trim).filter(|t| !t.is_empty())?;
+    if clean.starts_with("https://") || clean.starts_with("http://") {
         let user = username
-            .filter(|u| !u.trim().is_empty())
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
             .unwrap_or("oauth2");
-        return format!("https://{}:{}@{}", user.trim(), tok, host_and_path);
+        let encoded = B64.encode(format!("{user}:{tok}"));
+        return Some(format!("Authorization: Basic {encoded}"));
     }
-
-    clean.to_string()
+    None
 }
 
 /// Detecta la rama por defecto del remoto (ej. main o master) si la rama configurada no existe en el remoto.
@@ -120,10 +199,14 @@ fn resolve_remote_branch(
     workspace_dir: &Path,
     target_remote: &str,
     preferred_branch: &str,
+    auth_header: Option<&str>,
+    secret_to_redact: Option<&str>,
 ) -> String {
-    if let Ok(out) = run_git(
+    if let Ok(out) = run_git_with_auth(
         workspace_dir,
-        &["ls-remote", "--heads", target_remote, preferred_branch],
+        &["ls-remote", "--heads", "--", target_remote, preferred_branch],
+        auth_header,
+        secret_to_redact,
     ) {
         if !out.trim().is_empty() {
             return preferred_branch.to_string();
@@ -131,7 +214,12 @@ fn resolve_remote_branch(
     }
 
     // Intentar detectar HEAD remoto con ls-remote --symref
-    if let Ok(symref) = run_git(workspace_dir, &["ls-remote", "--symref", target_remote, "HEAD"]) {
+    if let Ok(symref) = run_git_with_auth(
+        workspace_dir,
+        &["ls-remote", "--symref", "--", target_remote, "HEAD"],
+        auth_header,
+        secret_to_redact,
+    ) {
         for line in symref.lines() {
             if let Some(rest) = line.strip_prefix("ref: refs/heads/") {
                 if let Some(branch_name) = rest.split_whitespace().next() {
@@ -180,6 +268,8 @@ pub fn apply_git_config_to_repo(
         ],
     );
 
+    validate_git_config(git_cfg)?;
+
     if let Some(ref name) = git_cfg.user_name {
         if !name.trim().is_empty() {
             let _ = run_git(workspace_dir, &["config", "user.name", name.trim()]);
@@ -194,7 +284,7 @@ pub fn apply_git_config_to_repo(
     if let Some(ref branch) = git_cfg.branch {
         let clean_branch = branch.trim();
         if !clean_branch.is_empty() {
-            let _ = run_git(workspace_dir, &["branch", "-M", clean_branch]);
+            let _ = run_git(workspace_dir, &["branch", "-M", "--", clean_branch]);
         }
     }
 
@@ -337,18 +427,26 @@ pub fn commit_and_sync(
                     .unwrap_or_else(|| "main".to_string())
             });
 
-        let target_remote =
-            build_authenticated_remote_url(remote_url, git_cfg.user_name.as_deref(), resolved_token);
+        let auth_header =
+            build_git_auth_header(remote_url, git_cfg.user_name.as_deref(), resolved_token);
+        let clean_remote = remote_url.trim();
 
         let mut push_args = vec!["push"];
         if force_push {
             push_args.push("--force");
         }
-        push_args.push(&target_remote);
+        push_args.push("--");
+        push_args.push(clean_remote);
         let refspec = format!("HEAD:refs/heads/{branch}");
         push_args.push(&refspec);
 
-        run_git(workspace_dir, &push_args).map_err(|e| {
+        run_git_with_auth(
+            workspace_dir,
+            &push_args,
+            auth_header.as_deref(),
+            resolved_token,
+        )
+        .map_err(|e| {
             format!(
                 "Error al hacer Push a '{remote_url}' (rama {branch}): {e}. \
                  Verifica la URL remota, que el repositorio exista y que tengas permisos (Token HTTPS o llave SSH)."
@@ -382,6 +480,8 @@ pub fn pull_workspace(
         apply_git_config_to_repo(workspace_dir, git_cfg)?;
     }
 
+    validate_git_config(git_cfg)?;
+
     let remote_url = git_cfg
         .remote_url
         .as_deref()
@@ -394,14 +494,28 @@ pub fn pull_workspace(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("main");
 
-    let target_remote =
-        build_authenticated_remote_url(remote_url, git_cfg.user_name.as_deref(), resolved_token);
+    let clean_remote = remote_url.trim();
+    let auth_header =
+        build_git_auth_header(clean_remote, git_cfg.user_name.as_deref(), resolved_token);
 
     // Detectar si la rama remota es `main`, `master` o la especificada
-    let actual_branch = resolve_remote_branch(workspace_dir, &target_remote, preferred_branch);
+    let actual_branch = resolve_remote_branch(
+        workspace_dir,
+        clean_remote,
+        preferred_branch,
+        auth_header.as_deref(),
+        resolved_token,
+    );
+    validate_git_field("branch", &actual_branch)?;
 
     // 1. Fetch desde el remoto
-    run_git(workspace_dir, &["fetch", &target_remote, &actual_branch]).map_err(|e| {
+    run_git_with_auth(
+        workspace_dir,
+        &["fetch", "--", clean_remote, &actual_branch],
+        auth_header.as_deref(),
+        resolved_token,
+    )
+    .map_err(|e| {
         format!(
             "Error al conectar/fetch desde '{remote_url}' (rama '{actual_branch}'): {e}"
         )
@@ -412,12 +526,13 @@ pub fn pull_workspace(
     if force_overwrite || !has_local_commits {
         // Si es la primera sincronización o el usuario pidió pisar la configuración local:
         // Eliminar el request de ejemplo por defecto si existe para no dejar basura local
-        let default_sample = workspace_dir
-            .join("requests")
-            .join("Ejemplos")
-            .join("sample_get.toml");
-        if default_sample.exists() {
-            let _ = fs::remove_file(&default_sample);
+        if let Ok(default_sample) = WorkspaceManager::safe_workspace_path(
+            workspace_dir,
+            &Path::new("requests").join("Ejemplos").join("sample_get.toml"),
+        ) {
+            if default_sample.exists() {
+                let _ = fs::remove_file(&default_sample);
+            }
         }
 
         // Posicionar y forzar el árbol de trabajo exactamente al estado de FETCH_HEAD
@@ -462,5 +577,43 @@ pub fn pull_workspace(
                 "Pull completado desde '{actual_branch}' aplicando la configuración del repositorio remoto."
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_git_config_rejects_option_injection() {
+        let bad_remote = GitConfig {
+            commit_encrypted_secrets: false,
+            remote_url: Some("--upload-pack=calc".to_string()),
+            branch: Some("main".to_string()),
+            user_name: None,
+            user_email: None,
+            auth_token_secret_key: None,
+        };
+        assert!(validate_git_config(&bad_remote).is_err());
+
+        let bad_branch = GitConfig {
+            commit_encrypted_secrets: false,
+            remote_url: Some("https://github.com/org/repo.git".to_string()),
+            branch: Some("-u".to_string()),
+            user_name: None,
+            user_email: None,
+            auth_token_secret_key: None,
+        };
+        assert!(validate_git_config(&bad_branch).is_err());
+
+        let good = GitConfig {
+            commit_encrypted_secrets: false,
+            remote_url: Some("git@github.com:org/repo.git".to_string()),
+            branch: Some("main".to_string()),
+            user_name: Some("Tester".to_string()),
+            user_email: Some("test@example.com".to_string()),
+            auth_token_secret_key: None,
+        };
+        assert!(validate_git_config(&good).is_ok());
     }
 }

@@ -350,6 +350,13 @@ pub async fn send_http_request(
         raw_body.clone()
     };
 
+    let mut masked_url = url.to_string();
+    for secret_val in secrets.values() {
+        if !secret_val.is_empty() {
+            masked_url = masked_url.replace(secret_val, "••••••••");
+        }
+    }
+
     Ok(HttpExecutionResult {
         status,
         status_text,
@@ -361,7 +368,7 @@ pub async fn send_http_request(
         request_headers: sent_headers_display,
         body: formatted_body,
         raw_body,
-        resolved_url: url.to_string(),
+        resolved_url: masked_url,
         method: method.to_string(),
     })
 }

@@ -5,6 +5,9 @@
   <a href="https://snapcraft.io/chasqui">
     <img alt="chasqui" src="https://snapcraft.io/chasqui/badge.svg" />
   </a>
+  <a href="https://apps.microsoft.com/detail/9p7z5pqwknq7?hl=es-ES&gl=US" target="_blank">
+    <img alt="Get it from Microsoft" src="https://get.microsoft.com/images/en-us%20dark.svg" height="36" />
+  </a>
   <a href="https://www.paypal.com/donate/?hosted_button_id=466MCJP4MFND4" target="_blank">
     <img alt="Donate with PayPal" src="https://www.paypalobjects.com/en_US/i/btn/btn_donate_LG.gif" />
   </a>
@@ -194,17 +197,17 @@ Chasqui is distributed as native standalone packages for Linux (`.deb`, `.snap`,
 
 ### Debian / Ubuntu (`.deb`)
 ```bash
-sudo dpkg -i Chasqui_0.1.2_amd64.deb
+sudo dpkg -i Chasqui_0.1.3_amd64.deb
 ```
 
 ### Snap Package
 ```bash
-sudo snap install --dangerous chasqui_0.1.2_amd64.snap
+sudo snap install --dangerous chasqui_0.1.3_amd64.snap
 ```
 
 ### Flatpak
 ```bash
-flatpak install --user chasqui_0.1.2_amd64.flatpak
+flatpak install --user chasqui_0.1.3_amd64.flatpak
 ```
 
 ### Building from Source
@@ -234,6 +237,7 @@ npm run tauri build -- --bundles deb
 ## Code Quality & Standards
 
 Chasqui is continuously verified for quality, security, and maintainability:
+- **Security Audit & Hardening:** The repository has undergone a security audit and follows secure-by-default practices to protect local workspaces, credentials, and user workflows.
 - **Rust Backend:** Zero `cargo clippy` warnings with `-D warnings` enforcement.
 - **Strict TypeScript & Frontend Linter:** Clean type checking and modular architecture with zero compiler warnings.
 
@@ -248,3 +252,13 @@ Chasqui was built and designed using **Antigravity**.
 ## License
 
 This project is licensed under the **[MIT License](LICENSE)**. Feel free to use, modify, and distribute it for personal and commercial projects.
+
+---
+
+## 💖 Support the Project
+
+If you find Chasqui useful for your projects and workflows, consider supporting its development:
+
+<a href="https://www.paypal.com/donate/?hosted_button_id=466MCJP4MFND4" target="_blank">
+  <img alt="Donate with PayPal" src="https://www.paypalobjects.com/en_US/i/btn/btn_donate_LG.gif" />
+</a>

@@ -1,6 +1,7 @@
 use crate::models::{EncryptedSecretEntry, SecretVaultFile};
+use crate::workspace::WorkspaceManager;
 use aes_gcm::{
-    aead::{Aead, KeyInit},
+    aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
 };
 use argon2::Argon2;
@@ -40,8 +41,17 @@ impl CryptoVault {
         workspace_dir.join("secrets").join("vault.enc.toml")
     }
 
+    fn safe_vault_file_path(workspace_dir: &Path) -> Result<PathBuf, String> {
+        WorkspaceManager::safe_workspace_path(
+            workspace_dir,
+            &Path::new("secrets").join("vault.enc.toml"),
+        )
+    }
+
     pub fn is_initialized(workspace_dir: &Path) -> bool {
-        Self::vault_file_path(workspace_dir).exists()
+        Self::safe_vault_file_path(workspace_dir)
+            .map(|p| p.exists())
+            .unwrap_or(false)
     }
 
     fn derive_key(passphrase: &str, salt: &[u8]) -> Result<[u8; 32], String> {
@@ -52,7 +62,11 @@ impl CryptoVault {
         Ok(output_key)
     }
 
-    fn encrypt_bytes(key: &[u8; 32], plaintext: &[u8]) -> Result<EncryptedSecretEntry, String> {
+    fn encrypt_bytes(
+        key: &[u8; 32],
+        plaintext: &[u8],
+        aad: &[u8],
+    ) -> Result<EncryptedSecretEntry, String> {
         let cipher = Aes256Gcm::new_from_slice(key)
             .map_err(|e| format!("Error inicializando AES-256-GCM: {e}"))?;
         let mut nonce_bytes = [0u8; 12];
@@ -60,7 +74,13 @@ impl CryptoVault {
         let nonce = Nonce::from_slice(&nonce_bytes);
 
         let ciphertext = cipher
-            .encrypt(nonce, plaintext)
+            .encrypt(
+                nonce,
+                Payload {
+                    msg: plaintext,
+                    aad,
+                },
+            )
             .map_err(|e| format!("Error encriptando secreto: {e}"))?;
 
         Ok(EncryptedSecretEntry {
@@ -70,7 +90,11 @@ impl CryptoVault {
         })
     }
 
-    fn decrypt_bytes(key: &[u8; 32], entry: &EncryptedSecretEntry) -> Result<Vec<u8>, String> {
+    fn decrypt_bytes(
+        key: &[u8; 32],
+        entry: &EncryptedSecretEntry,
+        aad: &[u8],
+    ) -> Result<Vec<u8>, String> {
         let cipher = Aes256Gcm::new_from_slice(key)
             .map_err(|e| format!("Error inicializando AES-256-GCM: {e}"))?;
         let nonce_bytes = B64
@@ -85,12 +109,18 @@ impl CryptoVault {
             .map_err(|e| format!("Ciphertext inválido en base64: {e}"))?;
 
         cipher
-            .decrypt(nonce, ciphertext.as_ref())
+            .decrypt(
+                nonce,
+                Payload {
+                    msg: ciphertext.as_ref(),
+                    aad,
+                },
+            )
             .map_err(|_| "Clave maestra incorrecta o archivo de secretos alterado".to_string())
     }
 
     pub fn load_vault_file(workspace_dir: &Path) -> Result<SecretVaultFile, String> {
-        let path = Self::vault_file_path(workspace_dir);
+        let path = Self::safe_vault_file_path(workspace_dir)?;
         if !path.exists() {
             return Err("El archivo secrets/vault.enc.toml aún no existe".to_string());
         }
@@ -100,16 +130,17 @@ impl CryptoVault {
     }
 
     pub fn save_vault_file(workspace_dir: &Path, vault: &SecretVaultFile) -> Result<(), String> {
-        let secrets_dir = workspace_dir.join("secrets");
+        let secrets_dir = WorkspaceManager::safe_workspace_path(workspace_dir, Path::new("secrets"))?;
         fs::create_dir_all(&secrets_dir)
             .map_err(|e| format!("No se pudo crear carpeta secrets/: {e}"))?;
+        let vault_path = Self::safe_vault_file_path(workspace_dir)?;
         let serialized = toml::to_string_pretty(vault)
             .map_err(|e| format!("Error serializando vault a TOML: {e}"))?;
         let content = format!(
             "# Chasqui Encrypted Secret Vault\n# Algorithm: AES-256-GCM | KDF: Argon2id\n# No edites manualmente los valores encriptados.\n\n{}",
             serialized
         );
-        fs::write(Self::vault_file_path(workspace_dir), content)
+        fs::write(vault_path, content)
             .map_err(|e| format!("No se pudo guardar secrets/vault.enc.toml: {e}"))
     }
 
@@ -120,14 +151,39 @@ impl CryptoVault {
         }
 
         if Self::is_initialized(workspace_dir) {
-            let vault = Self::load_vault_file(workspace_dir)?;
+            let mut vault = Self::load_vault_file(workspace_dir)?;
             let salt = B64
                 .decode(&vault.salt_b64)
                 .map_err(|e| format!("Salt inválido en vault.enc.toml: {e}"))?;
             let key = Self::derive_key(passphrase, &salt)?;
 
-            if let Some(ref verifier) = vault.verifier {
-                let decrypted = Self::decrypt_bytes(&key, verifier)?;
+            if vault.version < 2 {
+                // Migración automática v1 (sin AAD) -> v2 (con AAD vinculado al nombre de clave)
+                if let Some(ref verifier) = vault.verifier {
+                    let decrypted = Self::decrypt_bytes(&key, verifier, b"")?;
+                    if decrypted != VAULT_VERIFIER_PLAINTEXT {
+                        return Err("La clave maestra ingresada no coincide con el Vault".to_string());
+                    }
+                }
+                let mut migrated_secrets = BTreeMap::new();
+                for (k, enc_entry) in &vault.secrets {
+                    let plain = Self::decrypt_bytes(&key, enc_entry, b"")?;
+                    let aad = format!("secret:{k}");
+                    migrated_secrets.insert(
+                        k.clone(),
+                        Self::encrypt_bytes(&key, &plain, aad.as_bytes())?,
+                    );
+                }
+                vault.verifier = Some(Self::encrypt_bytes(
+                    &key,
+                    VAULT_VERIFIER_PLAINTEXT,
+                    b"verifier",
+                )?);
+                vault.secrets = migrated_secrets;
+                vault.version = 2;
+                Self::save_vault_file(workspace_dir, &vault)?;
+            } else if let Some(ref verifier) = vault.verifier {
+                let decrypted = Self::decrypt_bytes(&key, verifier, b"verifier")?;
                 if decrypted != VAULT_VERIFIER_PLAINTEXT {
                     return Err("La clave maestra ingresada no coincide con el Vault".to_string());
                 }
@@ -138,10 +194,10 @@ impl CryptoVault {
             let mut salt = [0u8; 16];
             rand::thread_rng().fill_bytes(&mut salt);
             let key = Self::derive_key(passphrase, &salt)?;
-            let verifier = Self::encrypt_bytes(&key, VAULT_VERIFIER_PLAINTEXT)?;
+            let verifier = Self::encrypt_bytes(&key, VAULT_VERIFIER_PLAINTEXT, b"verifier")?;
 
             let vault = SecretVaultFile {
-                version: 1,
+                version: 2,
                 kdf: "Argon2id".to_string(),
                 cipher: "AES-256-GCM".to_string(),
                 salt_b64: B64.encode(salt),
@@ -171,7 +227,8 @@ impl CryptoVault {
         }
 
         let mut vault = Self::load_vault_file(workspace_dir)?;
-        let encrypted_entry = Self::encrypt_bytes(key, secret_value.as_bytes())?;
+        let aad = format!("secret:{clean_name}");
+        let encrypted_entry = Self::encrypt_bytes(key, secret_value.as_bytes(), aad.as_bytes())?;
         vault.secrets.insert(clean_name.to_string(), encrypted_entry);
         Self::save_vault_file(workspace_dir, &vault)
     }
@@ -208,7 +265,8 @@ impl CryptoVault {
         let vault = Self::load_vault_file(workspace_dir)?;
         let mut map = BTreeMap::new();
         for (k, enc_entry) in &vault.secrets {
-            let bytes = Self::decrypt_bytes(key, enc_entry)?;
+            let aad = format!("secret:{k}");
+            let bytes = Self::decrypt_bytes(key, enc_entry, aad.as_bytes())?;
             let val = String::from_utf8(bytes)
                 .map_err(|e| format!("Secreto '{k}' no es UTF-8 válido: {e}"))?;
             map.insert(k.clone(), val);
@@ -274,6 +332,47 @@ mod tests {
         let mut second_vault = CryptoVault::new();
         let err = second_vault.unlock_or_init(&temp_dir, "clave-incorrecta");
         assert!(err.is_err());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_vault_aad_prevents_swap_and_migrates_v1() {
+        let temp_dir = std::env::temp_dir().join(format!("chasqui_v1_mig_{}", rand::random::<u32>()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let salt = [7u8; 16];
+        let key = CryptoVault::derive_key("pass-v1-test", &salt).unwrap();
+        let verifier_v1 = CryptoVault::encrypt_bytes(&key, VAULT_VERIFIER_PLAINTEXT, b"").unwrap();
+        let secret_v1 = CryptoVault::encrypt_bytes(&key, b"legacy_secret_val", b"").unwrap();
+        let mut secrets = BTreeMap::new();
+        secrets.insert("LEGACY_KEY".to_string(), secret_v1);
+        let v1_file = SecretVaultFile {
+            version: 1,
+            kdf: "Argon2id".to_string(),
+            cipher: "AES-256-GCM".to_string(),
+            salt_b64: B64.encode(salt),
+            verifier: Some(verifier_v1),
+            secrets,
+        };
+        CryptoVault::save_vault_file(&temp_dir, &v1_file).unwrap();
+
+        let mut vault = CryptoVault::new();
+        vault.unlock_or_init(&temp_dir, "pass-v1-test").expect("Debe migrar v1 a v2");
+
+        let migrated = CryptoVault::load_vault_file(&temp_dir).unwrap();
+        assert_eq!(migrated.version, 2);
+        let dec = vault.get_decrypted_secrets(&temp_dir).unwrap();
+        assert_eq!(dec.get("LEGACY_KEY").unwrap(), "legacy_secret_val");
+
+        // Verificar que intercambiar entradas entre claves falla por AAD
+        vault.set_secret(&temp_dir, "OTHER_KEY", "other_val").unwrap();
+        let mut tampered = CryptoVault::load_vault_file(&temp_dir).unwrap();
+        let other_entry = tampered.secrets.get("OTHER_KEY").unwrap().clone();
+        tampered.secrets.insert("LEGACY_KEY".to_string(), other_entry);
+        CryptoVault::save_vault_file(&temp_dir, &tampered).unwrap();
+        assert!(vault.get_decrypted_secrets(&temp_dir).is_err());
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

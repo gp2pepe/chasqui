@@ -2159,19 +2159,38 @@ function MainAppContent() {
       selectRequest(importedReqs[0]);
     }
     if (suggestedBaseUrl && workspaceInfo) {
-      const activeName = workspaceInfo.config.active_environment || "dev";
-      const existingEnv = workspaceInfo.environments.find(
-        (e) => String(e.name) === activeName
-      );
-      await chasquiApi.saveEnvironment({
-        name: activeName,
-        variables: {
-          ...existingEnv?.variables,
-          base_url: suggestedBaseUrl,
-        },
-      });
-      const updatedInfo = await chasquiApi.getWorkspaceInfo();
-      setWorkspaceInfo(updatedInfo);
+      let isValidHttpUrl = false;
+      try {
+        const parsed = new URL(suggestedBaseUrl);
+        isValidHttpUrl =
+          parsed.protocol === "http:" || parsed.protocol === "https:";
+      } catch {
+        isValidHttpUrl = false;
+      }
+      if (isValidHttpUrl) {
+        const activeName = workspaceInfo.config.active_environment || "dev";
+        const existingEnv = workspaceInfo.environments.find(
+          (e) => String(e.name) === activeName
+        );
+        const currentBaseUrl = existingEnv?.variables?.base_url?.trim();
+        const shouldUpdate =
+          !currentBaseUrl ||
+          currentBaseUrl === suggestedBaseUrl ||
+          window.confirm(
+            `La colección importada sugiere base_url="${suggestedBaseUrl}".\n¿Deseas sobrescribir el base_url actual ("${currentBaseUrl}") del entorno "${activeName}"?`
+          );
+        if (shouldUpdate) {
+          await chasquiApi.saveEnvironment({
+            name: activeName,
+            variables: {
+              ...existingEnv?.variables,
+              base_url: suggestedBaseUrl,
+            },
+          });
+          const updatedInfo = await chasquiApi.getWorkspaceInfo();
+          setWorkspaceInfo(updatedInfo);
+        }
+      }
     }
   };
 
